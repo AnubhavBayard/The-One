@@ -1,6 +1,6 @@
 ![HENRY. He wants your mouse. A white stickman hangs from a mouse pointer by both hands and swings.](docs/title.webp)
 
-<p align="center"><img src="docs/tags.png" alt="Rust, X11, 62 pixels, 3 MB, no mouth" width="80%"></p>
+<p align="center"><img src="docs/tags.png" alt="Rust, Windows, Linux, 62 pixels, no mouth" width="80%"></p>
 
 <h1 align="center">Henry</h1>
 
@@ -15,7 +15,7 @@
 <a href="#retrain-him">Retrain him</a>
 </p>
 
-Henry lives on your Linux desktop, and he is coming for your mouse pointer. He runs it down, kicks off the sides of
+Henry lives on your desktop, on Windows or Linux, and he is coming for your mouse pointer. He runs it down, kicks off the sides of
 the screen to reach it, grabs it with both hands and hangs on. Dodge him, and he hits the far wall face first.
 
 Then he gets up.
@@ -93,7 +93,21 @@ There are a great many pointers in this world. For Henry there is only the one.
 
 ## Let him in
 
-You need Linux with an X11 session (`echo $XDG_SESSION_TYPE` says `x11`), a desktop that can show see-through windows,
+### Windows
+
+1. Download [henry.exe](https://github.com/AnubhavBayard/The-One/releases/latest/download/henry.exe).
+2. Open it. Windows does not know him yet and may say "Windows protected your PC". Choose **More info**, then
+   **Run anyway**.
+
+To have him waiting at every login, press <kbd>Win</kbd> + <kbd>R</kbd>, type `shell:startup`, press <kbd>Enter</kbd>
+and put `henry.exe` in the folder that opens.
+
+> [!TIP]
+> To get rid of him, open `henry.exe` a second time. He leaves. Open it again and he is back.
+
+### Linux
+
+You need an X11 session (`echo $XDG_SESSION_TYPE` says `x11`), a desktop that can show see-through windows,
 such as GNOME, and [Rust](https://rustup.rs). He was raised on Ubuntu 22.04 with GNOME 42.
 
 ```sh
@@ -124,7 +138,7 @@ END
 
 - **Hanging still:** nothing. He sleeps until the mouse moves.
 - **On the hunt:** about 4% of one processor core, measured on one laptop, plus what your desktop needs to draw him.
-- **Known limits:** X11 only, not Wayland. He will probably show on top of fullscreen videos and games. A second
+- **Known limits:** no Wayland and no Mac. He will probably show on top of fullscreen videos and games. A second
   monitor is untested.
 
 ## Retrain him
@@ -132,10 +146,12 @@ END
 | File | What is in it |
 |---|---|
 | `src/stickman.rs` | how he moves and looks. Speed, jump, grip and size are the constants at the top |
-| `src/main.rs` | the window he lives in |
+| `src/x11.rs` | the window he lives in on Linux |
+| `src/windows.rs` | the window he lives in on Windows |
 
 `cargo test --release` checks that he catches a still pointer anywhere on the screen, crashes when it dodges, holds on
-in normal use and falls when shaken. The only dependency is `x11rb`, to talk to the screen.
+in normal use and falls when shaken. He needs one library to talk to the
+screen: `x11rb` on Linux, `windows-sys` on Windows.
 
 ![Henry peeks over the bottom edge, close up. His eyes follow a mouse pointer from side to side.](docs/watching.webp)
 
