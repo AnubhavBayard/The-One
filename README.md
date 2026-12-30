@@ -1,17 +1,33 @@
 ![HENRY. He wants your mouse. A white stickman hangs from a mouse pointer by both hands and swings.](docs/title.webp)
 
-# Henry
+<p align="center"><img src="docs/tags.png" alt="Rust, X11, 62 pixels, 3 MB, no mouth" width="80%"></p>
 
-**Sixty-two pixels tall. No mouth. No fear. One target.**
+<h1 align="center">Henry</h1>
+
+<p align="center"><b>Sixty-two pixels tall. No mouth. No fear. One target.</b></p>
+
+<p align="center">
+<a href="#the-file-on-henry">His file</a> ·
+<a href="#where-he-came-from">His story</a> ·
+<a href="#how-he-hunts">How he hunts</a> ·
+<a href="#let-him-in">Let him in</a> ·
+<a href="#what-he-costs-you">What he costs</a> ·
+<a href="#retrain-him">Retrain him</a>
+</p>
 
 Henry lives on your Linux desktop, and he is coming for your mouse pointer. He runs it down, kicks off the sides of
 the screen to reach it, grabs it with both hands and hangs on. Dodge him, and he hits the far wall face first.
 
 Then he gets up.
 
+> [!WARNING]
+> Henry cannot be reasoned with. He has no mouth, and he is not listening.
+
 ![Trailer: Henry drops in, wall jumps at the pointer, misses, crashes, sees stars, gets up, catches it and is dragged across the screen](docs/trailer.webp)
 
-<sub>26 seconds, no sound. <a href="https://github.com/AnubhavBayard/The-One/raw/main/docs/henry.mp4">Download it in full quality</a> (1.5 MB). Every move you see comes from the code that runs on your desktop.</sub>
+<sub>26 seconds, no sound. <a href="https://github.com/AnubhavBayard/The-One/raw/main/docs/henry.mp4">Download it in full quality</a> (1.5 MB). Every move in it comes from the code that runs on your desktop.</sub>
+
+<p align="center"><img src="docs/line-chase.webp" alt="Henry runs across the page after a mouse pointer" width="100%"></p>
 
 ## The file on Henry
 
@@ -31,6 +47,10 @@ Then he gets up.
 ![Six poses: run, kick, dive, hang, crash, see stars](docs/moves.png)
 
 ## Where he came from
+
+![A moving comic in six panels. It drew him: the arrow draws Henry line by line. It left: the arrow flies away. He tried a hook. He tried climbing. He tried the wall. It owes him a mouth: Henry looks around, close up, with no mouth.](docs/comic.webp)
+
+<img src="docs/wanted.png" align="right" width="38%" alt="Wanted poster: The Arrow, for leaving before the mouth was drawn. Ask for Henry.">
 
 The first thing Henry ever saw was an arrow.
 
@@ -52,7 +72,9 @@ they stop. Then he gets up, because the arrow is still out there, and it still o
 
 There are a great many pointers in this world. For Henry there is only the one.
 
-It is yours.
+**It is yours.**
+
+<br clear="both">
 
 ## How he hunts
 
@@ -66,6 +88,8 @@ It is yours.
 <td width="50%" valign="top"><img src="docs/shake.webp" alt="The pointer shakes from side to side, Henry loses his grip, falls, and jumps back on"><br><b>You can shake him off</b><br>Shake the mouse hard and he falls. It buys you a few seconds.</td>
 </tr>
 </table>
+
+<p align="center"><img src="docs/line-drag.webp" alt="The pointer flies back across the page with Henry hanging from it" width="100%"></p>
 
 ## Let him in
 
@@ -91,7 +115,10 @@ Exec="$PWD/target/release/henry"
 END
 ```
 
-To get rid of him: `pkill henry`, and delete `~/.config/autostart/henry.desktop`.
+> [!TIP]
+> To get rid of him: `pkill henry`, and delete `~/.config/autostart/henry.desktop`. He will not take it personally. He has been through worse.
+
+<p align="center"><img src="docs/line-stun.webp" alt="Henry sits on the floor with stars circling his head" width="100%"></p>
 
 ## What he costs you
 
@@ -109,3 +136,7 @@ To get rid of him: `pkill henry`, and delete `~/.config/autostart/henry.desktop`
 
 `cargo test --release` checks that he catches a still pointer anywhere on the screen, crashes when it dodges, holds on
 in normal use and falls when shaken. The only dependency is `x11rb`, to talk to the screen.
+
+![Henry peeks over the bottom edge, close up. His eyes follow a mouse pointer from side to side.](docs/watching.webp)
+
+<p align="center"><sub>He can see your pointer from here.</sub></p>
