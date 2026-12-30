@@ -9,15 +9,14 @@ the screen to reach it, grabs it with both hands and hangs on. Dodge him, and he
 
 Then he gets up.
 
-[![Trailer: Henry drops in, wall jumps at the pointer, misses, crashes, sees stars, gets up, catches it and is dragged across the screen](docs/trailer.webp)](docs/henry.mp4)
+![Trailer: Henry drops in, wall jumps at the pointer, misses, crashes, sees stars, gets up, catches it and is dragged across the screen](docs/trailer.webp)
 
-<sub>26 seconds, no sound. <a href="docs/henry.mp4">Full quality video</a>. Every picture here is drawn by the code that runs on your desktop.</sub>
+<sub>26 seconds, no sound. <a href="https://github.com/AnubhavBayard/The-One/raw/main/docs/henry.mp4">Download it in full quality</a> (1.5 MB). Every move you see comes from the code that runs on your desktop.</sub>
 
 ## The file on Henry
 
-| | |
+| Name | Henry |
 |---|---|
-| **Name** | Henry |
 | **Also known as** | The One |
 | **Height** | 62 pixels |
 | **Weight** | 3 MB of memory |
