@@ -35,7 +35,7 @@ Then he gets up.
 |---|---|
 | **Also known as** | The One |
 | **Height** | 62 pixels |
-| **Weight** | 3 MB of memory |
+| **Weight** | 3 MB of memory on Linux, 7 MB on Windows |
 | **On foot** | 650 pixels a second |
 | **Off a wall** | up to 2,200 pixels a second |
 | **Grip** | holds until you shake the mouse at 3,500 pixels a second |
@@ -136,8 +136,10 @@ END
 
 ## What he costs you
 
-- **Hanging still:** nothing. He sleeps until the mouse moves.
-- **On the hunt:** about 4% of one processor core, measured on one laptop, plus what your desktop needs to draw him.
+- **Hanging still:** nothing you can measure. On Linux he sleeps until the mouse moves, on Windows he glances at it 40
+  times a second.
+- **On the hunt:** about 4% of one processor core on a Linux laptop and up to 3% on a Windows test machine, plus what
+  your desktop needs to draw him.
 - **Known limits:** no Wayland and no Mac. He will probably show on top of fullscreen videos and games. A second
   monitor is untested.
 
@@ -150,8 +152,8 @@ END
 | `src/windows.rs` | the window he lives in on Windows |
 
 `cargo test --release` checks that he catches a still pointer anywhere on the screen, crashes when it dodges, holds on
-in normal use and falls when shaken. He needs one library to talk to the
-screen: `x11rb` on Linux, `windows-sys` on Windows.
+in normal use and falls when shaken. He needs one
+library to talk to the screen: `x11rb` on Linux, `windows-sys` on Windows.
 
 ![Henry peeks over the bottom edge, close up. His eyes follow a mouse pointer from side to side.](docs/watching.webp)
 
