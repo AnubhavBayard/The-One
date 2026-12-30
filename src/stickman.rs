@@ -1,7 +1,6 @@
-//! How the stickman moves and looks. Knows nothing about X11. Lengths are pixels, y points down.
+//! How Henry moves and looks. Knows nothing about X11. Lengths are pixels, y points down.
 
 use std::{
-    collections::BTreeMap,
     f32::consts::PI,
     ops::{Add, Mul, Sub},
     time::Duration,
@@ -13,14 +12,11 @@ const DT: f32 = 1.0 / 120.0;
 
 const GRAVITY: f32 = 2600.0;
 const RUN: f32 = 650.0; // top speed on the floor, pixels a second
-const LEAP: f32 = 90.0; // highest jump; for anything above it uses its hook
-const LEAP_FROM: f32 = 120.0; // how far to the side the mouse may be when it jumps
-const THROW_FROM: f32 = 260.0; // the same when it throws the hook
-const AIM: f32 = 0.45; // seconds it spins the hook before the throw
-const HOOK_SPEED: f32 = 2400.0; // pixels a second
-const HOOK_REACH: f32 = 30.0; // how close the hook must come to catch the mouse
-const CLIMB: f32 = 1000.0; // top speed up the rope, pixels a second
-const SLIP: f32 = 1200.0; // mouse speed that shakes the hook loose during the climb
+const LEAP_FROM: f32 = 220.0; // how far to the side the mouse may be when it jumps from the floor
+const DIVE: f32 = 2200.0; // fastest it flies sideways after a wall jump, pixels a second
+const MISSED: f32 = 1200.0; // slowest it flies on to the wall after a miss
+const STUN: f32 = 1.8; // seconds it sits stunned
+const EDGE: f32 = 14.0; // from the hip to the side of the screen when it kicks off
 const FAST: f32 = 3500.0; // mouse speed that strains its grip, pixels a second
 const GRIP: f32 = 0.3; // seconds of that before it falls off
 const HOLD: V = V::new(6.0, 15.0); // from the tip of the pointer to where the hands go
@@ -34,7 +30,6 @@ const THICK: f32 = 1.7; // half the width of a line
 const OUTLINE: f32 = 1.5;
 const LIGHT: f32 = 245.0;
 const DARK: f32 = 25.0;
-pub const TILE: usize = 16; // the rope is drawn in squares of this side
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct V {
@@ -101,19 +96,15 @@ type Pose = [V; JOINTS];
 enum State {
     Run,
     Crouch,
+    ToEdge,
+    Kick,
+    Dive,
+    Miss,
+    Splat,
+    Drop,
+    Stun,
     Air,
-    Throw,
-    Climb,
     Hang,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Rope {
-    Away,
-    Spin,
-    Fly,
-    Back,
-    Held,
 }
 
 pub struct Stickman {
@@ -126,16 +117,13 @@ pub struct Stickman {
     still: u32,    // steps without visible movement
     stride: f32,   // where in its step it is, radians
     facing: f32,   // -1 left, 1 right
+    edge: f32,     // the side of the screen for the wall jump, -1 left, 1 right
+    flight: f32,   // seconds from the kick to the mouse
+    pull: f32,     // gravity after a miss, weak enough to reach the wall
     speed: V,      // of the hip, pixels a second; not used while hanging
     joints: Pose,  // on the screen
     before: Pose,  // one step ago
     mouse: V,
-    rope: Rope,
-    hook: V,
-    hook_speed: V,
-    length: f32,   // of the rope; while the hook flies, how far it still goes
-    grip: V,       // where the hands are on the rope during the climb
-    grip_before: V,
 }
 
 /// Where the elbow or knee goes when a limb of two equal halves reaches from a to b.
@@ -153,19 +141,14 @@ fn from_line(p: V, a: V, b: V) -> f32 {
     (along - d * t).len()
 }
 
-/// How much of a pixel is inside a shape whose edge is this far away.
-fn cover(distance: f32) -> f32 {
-    (0.5 - distance).clamp(0.0, 1.0)
-}
-
-fn colour(shade: f32, alpha: f32) -> [u8; 4] {
-    let grey = (shade * alpha) as u8;
-    [grey, grey, grey, (alpha * 255.0) as u8]
-}
-
-/// Light inside the line, dark around it.
-fn line_colour(distance: f32) -> [u8; 4] {
-    colour(DARK + (LIGHT - DARK) * cover(distance), cover(distance - OUTLINE))
+/// Roughly how far p is from the outline of a small five-pointed star around 0, 0.
+fn from_star(p: V) -> f32 {
+    let half = PI / 5.0;
+    let angle = ((p.x.atan2(-p.y) + half).rem_euclid(2.0 * half) - half).abs();
+    let (tip, notch) = (V::new(5.0, 0.0), V::new(half.cos(), half.sin()) * 2.2);
+    // Every point folds onto one straight edge from a tip to the notch beside it.
+    let (from_tip, edge) = (V::new(angle.cos(), angle.sin()) * p.len() - tip, (notch - tip).unit());
+    from_tip.x * edge.y - from_tip.y * edge.x
 }
 
 /// The pixels of the picture within `margin` of the box from a to b: index and middle of each.
@@ -178,27 +161,25 @@ fn around(a: V, b: V, margin: f32) -> impl Iterator<Item = (usize, V)> {
 
 impl Stickman {
     pub fn new(screen: V) -> Stickman {
-        let start = [V::new(-40.0, screen.y - 25.0); JOINTS];
+        // It drops in from above.
+        let start = [V::new(screen.x / 2.0, -60.0); JOINTS];
         Stickman {
             screen,
-            state: State::Run,
+            state: State::Air,
             clock: 0.0,
-            dazed: 0.0,
+            dazed: 2.0,
             rush: 0.0,
             strain: 0.0,
             still: 0,
             stride: 0.0,
             facing: 1.0,
+            edge: -1.0,
+            flight: 0.0,
+            pull: 0.0,
             speed: V::new(0.0, 0.0),
             joints: start,
             before: start,
             mouse: V::new(0.0, 0.0),
-            rope: Rope::Away,
-            hook: V::new(0.0, 0.0),
-            hook_speed: V::new(0.0, 0.0),
-            length: 0.0,
-            grip: V::new(0.0, 0.0),
-            grip_before: V::new(0.0, 0.0),
         }
     }
 
@@ -232,26 +213,10 @@ impl Stickman {
         let mut hold = mouse + HOLD;
         hold.y = hold.y.min(self.floor());
 
-        self.move_hook(hold);
-
-        if self.state == State::Climb {
-            self.climb(hold);
-            self.strain = if self.rush > SLIP { self.strain + DT } else { 0.0 };
-            if self.strain > 0.12 {
-                self.hook_speed = V::new(0.0, 0.0);
-                self.rope = Rope::Back;
-                self.let_go();
-            } else if self.length < 4.0 {
-                self.rope = Rope::Away;
-                self.enter(State::Hang);
-            }
-            return;
-        }
         if self.state != State::Hang {
             self.move_free(hold);
             let reach = (hold - self.joints[NECK]).len();
             if self.dazed == 0.0 && reach < 2.0 * ARM + 8.0 {
-                self.rope = Rope::Away;
                 self.enter(State::Hang);
             }
             return;
@@ -260,75 +225,13 @@ impl Stickman {
         self.swing(hold);
         self.strain = if self.rush > FAST { self.strain + DT } else { (self.strain - DT / 2.0).max(0.0) };
         if self.strain > GRIP {
-            self.let_go();
+            self.speed = ((self.joints[HIP] - self.before[HIP]) * (1.0 / DT)).at_most(1800.0);
+            self.enter(State::Air);
+            self.dazed = 0.6;
             return;
         }
         let shift = (0..JOINTS).map(|i| (self.joints[i] - self.before[i]).len()).fold(moved, f32::max);
         self.still = if shift < 0.03 { self.still + 1 } else { 0 };
-    }
-
-    fn let_go(&mut self) {
-        self.speed = ((self.joints[HIP] - self.before[HIP]) * (1.0 / DT)).at_most(1800.0);
-        self.enter(State::Air);
-        self.dazed = 0.6;
-    }
-
-    fn move_hook(&mut self, hold: V) {
-        let hand = self.joints[HANDS[1]];
-        match self.rope {
-            Rope::Away | Rope::Held => {}
-            Rope::Spin => {
-                let turn = self.clock * 24.0;
-                self.hook = hand + V::new(turn.cos() * 16.0 * self.facing, turn.sin() * 6.0 - 10.0);
-                if self.clock > AIM {
-                    // Aimed at where the mouse is now, so it misses if the mouse moves on.
-                    let way = hold - self.hook;
-                    self.length = way.len() + HOOK_REACH;
-                    self.hook_speed = way.unit() * HOOK_SPEED;
-                    self.rope = Rope::Fly;
-                }
-            }
-            Rope::Fly => {
-                self.hook = self.hook + self.hook_speed * DT;
-                self.length -= HOOK_SPEED * DT;
-                if (self.hook - hold).len() < HOOK_REACH {
-                    self.length = (hand - hold).len();
-                    (self.grip, self.grip_before) = (hand, hand);
-                    self.rope = Rope::Held;
-                    self.enter(State::Climb);
-                } else if self.length < 0.0 {
-                    self.length = (self.hook - hand).len();
-                    self.hook_speed = V::new(0.0, 0.0);
-                    self.rope = Rope::Back;
-                }
-            }
-            Rope::Back => {
-                self.length -= HOOK_SPEED * 0.6 * DT;
-                self.hook_speed.y += GRAVITY * DT;
-                let way = self.hook + self.hook_speed * DT - hand;
-                self.hook = hand + way.at_most(self.length.max(1.0));
-                self.hook.y = self.hook.y.min(self.floor());
-                if self.length < 12.0 {
-                    self.rope = Rope::Away;
-                    if self.state == State::Throw {
-                        self.enter(State::Run);
-                        self.dazed = 0.3;
-                    }
-                }
-            }
-        }
-    }
-
-    /// On the rope: it swings below the mouse while the rope gets shorter.
-    fn climb(&mut self, hold: V) {
-        self.length -= (self.clock * 3000.0).min(CLIMB) * DT;
-        let speed = (self.grip - self.grip_before) * 0.995;
-        self.grip_before = self.grip;
-        let below = self.grip + speed + V::new(0.0, GRAVITY * DT * DT) - hold;
-        self.grip = hold + below.at_most(self.length.max(1.0));
-        self.grip.y = self.grip.y.min(self.floor());
-        self.hook = hold;
-        self.swing(self.grip);
     }
 
     /// Hanging: the hands hold on, the rest is a rag doll below them.
@@ -369,38 +272,99 @@ impl Stickman {
     fn move_free(&mut self, hold: V) {
         let (hip, neck, floor) = (self.joints[HIP], self.joints[NECK], self.floor());
         let dx = hold.x - hip.x;
+        // The side nearer to the mouse; near the middle it sticks to its choice.
+        if self.state == State::Run && (hold.x - self.screen.x / 2.0).abs() > 100.0 {
+            self.edge = (hold.x - self.screen.x / 2.0).signum();
+        }
+        let to_edge = if self.edge < 0.0 { EDGE } else { self.screen.x - EDGE } - hip.x;
+        let to_wall = if self.facing > 0.0 { self.screen.x - hip.x } else { hip.x };
         let mut to = hip;
         match self.state {
             State::Run => {
-                let wanted = (dx * 5.0).clamp(-RUN, RUN);
+                let high = self.mouse.y < self.screen.y / 2.0;
+                // Up to the edge it rises half the way to the mouse, and is at its highest there.
+                let rise = ((neck.y - hold.y) / 2.0).max(1.0);
+                let time = (2.0 * rise / GRAVITY).sqrt();
+                let wanted = if high { to_edge * 12.0 } else { dx * 5.0 }.clamp(-RUN, RUN);
                 self.speed.x += (wanted - self.speed.x).clamp(-3500.0 * DT, 3500.0 * DT);
                 self.speed.y = 0.0;
                 self.stride += (self.speed.x.abs() * PI / 26.0).min(24.0) * DT;
                 to.y += (floor - 25.0 - self.stride.sin().abs() * 2.0 - hip.y) * 0.25;
-                let height = neck.y - hold.y;
-                if self.dazed == 0.0 && self.rope == Rope::Away {
-                    if height < LEAP {
-                        if dx.abs() < LEAP_FROM {
-                            self.enter(State::Crouch);
-                        }
-                    } else if dx.abs() < height.min(THROW_FROM) {
-                        self.enter(State::Throw);
-                        self.rope = Rope::Spin;
-                    }
+                if self.dazed == 0.0 && high && to_edge.abs() < RUN * time {
+                    self.speed = V::new(to_edge / time, -GRAVITY * time);
+                    self.enter(State::ToEdge);
+                } else if self.dazed == 0.0 && !high && dx.abs() < LEAP_FROM {
+                    self.enter(State::Crouch);
                 }
             }
-            State::Throw => {
-                self.speed.x *= 0.9;
-                to.y += (floor - 24.0 - hip.y) * 0.25;
-                if self.rope == Rope::Spin {
-                    self.facing = if dx < 0.0 { -1.0 } else { 1.0 };
+            State::ToEdge => {
+                self.speed.y += GRAVITY * DT;
+                self.facing = self.edge;
+                if self.speed.y >= 0.0 {
+                    self.enter(State::Kick);
+                }
+            }
+            State::Kick => {
+                self.speed = V::new(to_edge * 12.0, 0.0);
+                self.facing = -self.edge;
+                if self.clock > 0.12 {
+                    // Aimed at where the mouse is now, so it misses if the mouse moves on.
+                    let rise = neck.y - hold.y - ARM;
+                    let time = (2.0 * rise.abs() / GRAVITY).sqrt().max(dx.abs() / DIVE).max(0.22);
+                    self.speed = V::new(dx / time, -rise / time - GRAVITY * time / 2.0);
+                    self.flight = time;
+                    self.enter(State::Dive);
+                }
+            }
+            State::Dive => {
+                self.speed.y += GRAVITY * DT;
+                if self.clock > self.flight + 0.04 {
+                    self.speed.x = self.facing * self.speed.x.abs().max(MISSED);
+                    let time = to_wall / self.speed.x.abs();
+                    let fall = (floor - 80.0 - hip.y) * 0.6;
+                    self.pull = (2.0 * (fall - self.speed.y * time) / (time * time)).clamp(0.0, GRAVITY);
+                    self.enter(State::Miss);
+                }
+            }
+            State::Miss => {
+                self.speed.y += self.pull * DT;
+                // Head first.
+                if to_wall - (self.joints[SKULL].x - hip.x).abs() < HEAD + self.speed.x.abs() * DT {
+                    self.speed = V::new(0.0, 0.0);
+                    self.dazed = f32::MAX;
+                    self.enter(State::Splat);
+                } else if hip.y > floor - 25.0 {
+                    self.dazed = f32::MAX;
+                    self.enter(State::Stun);
+                }
+            }
+            State::Splat => {
+                self.speed.y = self.clock * 60.0;
+                to.x += self.facing * (to_wall - 6.0) * 0.3;
+                if self.clock > 0.45 {
+                    self.speed.x = -self.facing * 90.0;
+                    self.enter(State::Drop);
+                }
+            }
+            State::Drop => {
+                self.speed.y += GRAVITY * DT;
+                if hip.y > floor - 14.0 {
+                    self.enter(State::Stun);
+                }
+            }
+            State::Stun => {
+                self.speed = V::new(self.speed.x * 0.9, 0.0);
+                to.y += (floor - 5.0 - hip.y) * 0.3;
+                if self.clock > STUN {
+                    self.dazed = 0.0;
+                    self.enter(State::Run);
                 }
             }
             State::Crouch => {
                 self.speed.x *= 0.96;
                 to.y += (floor - 13.0 - hip.y) * 0.25;
                 if self.clock > 0.16 {
-                    let height = (neck.y - hold.y - ARM).clamp(30.0, LEAP);
+                    let height = (neck.y - hold.y - ARM).clamp(30.0, self.screen.y / 2.0);
                     self.speed = V::new(0.0, -(2.0 * GRAVITY * height).sqrt());
                     self.speed.x = (dx * GRAVITY / -self.speed.y).clamp(-RUN, RUN);
                     self.enter(State::Air);
@@ -408,19 +372,15 @@ impl Stickman {
             }
             State::Air => {
                 self.speed.y += GRAVITY * DT;
-                if self.dazed == 0.0 && self.speed.y < 0.0 {
-                    let left = (-self.speed.y / GRAVITY).max(0.1);
-                    self.speed.x += (dx / left - self.speed.x).clamp(-2500.0 * DT, 2500.0 * DT);
-                }
                 if self.speed.y > 0.0 && hip.y > floor - 25.0 {
                     self.speed = V::new(self.speed.x * 0.3, 0.0);
                     self.dazed = 0.35;
                     self.enter(State::Run);
                 }
             }
-            State::Climb | State::Hang => unreachable!(),
+            State::Hang => unreachable!(),
         }
-        if self.speed.x.abs() > 20.0 && self.state != State::Throw {
+        if self.speed.x.abs() > 20.0 && !matches!(self.state, State::Kick | State::Drop | State::Stun) {
             self.facing = self.speed.x.signum();
         }
         to = to + self.speed * DT;
@@ -435,6 +395,13 @@ impl Stickman {
             self.joints[i] = to + around + (pose[i] - around) * 0.22;
         }
         self.joints[HIP] = to;
+        if self.state == State::Splat {
+            // Flat against the side of the screen, not through it.
+            for (i, joint) in self.joints.iter_mut().enumerate() {
+                let room = OUTLINE + if i == SKULL { HEAD } else { THICK };
+                joint.x = joint.x.clamp(room, self.screen.x - room);
+            }
+        }
     }
 
     /// Where every joint wants to be, seen from the hip.
@@ -446,8 +413,14 @@ impl Stickman {
             State::Run if self.dazed > 0.0 => 0.5,
             State::Run => 0.35 * effort,
             State::Crouch => 0.6,
-            State::Throw if self.rope == Rope::Back => 0.3,
-            _ => 0.12,
+            State::ToEdge => 0.25,
+            State::Kick => 0.45,
+            State::Miss => 0.9,
+            State::Splat => -0.13,
+            State::Drop => -0.5,
+            State::Stun => (self.clock * 5.0).sin() * 0.22,
+            _ if self.dazed > 0.0 => 0.12,
+            _ => 0.12 + (self.speed.x.abs() / DIVE).min(1.0),
         };
         let up = V::new(lean.sin() * f, -lean.cos());
         p[NECK] = up * TORSO;
@@ -461,24 +434,29 @@ impl Stickman {
                     p[NECK] + V::new((4.0 - turn.sin() * 14.0 * effort) * f + side * 5.0 * (1.0 - effort), 17.0),
                 ),
                 State::Crouch => (V::new(side * 6.0, ground), p[NECK] + V::new(-16.0 * f, 14.0 + side * 2.0)),
-                State::Throw => {
-                    let pull = (self.clock * 30.0).sin() * 6.0 * side;
-                    let reach = match (self.rope, s) {
-                        (Rope::Back, _) => V::new(14.0 * f, 6.0 + pull),
-                        (_, 0) => V::new(-17.0 * f, 12.0),
-                        (Rope::Spin, _) => V::new(5.0 * f, -23.0),
-                        _ => (self.hook - self.joints[NECK]).unit() * 25.0,
-                    };
-                    (V::new(side * 8.0, ground), p[NECK] + reach)
+                State::ToEdge => (
+                    V::new((4.0 + side * 6.0) * f, 17.0 - side * 4.0),
+                    p[NECK] + V::new(15.0 * f, -14.0 + side * 5.0),
+                ),
+                State::Kick => {
+                    let hand = if s == 0 { V::new(-20.0 * f, -9.0) } else { (hold - p[NECK]).unit() * 22.0 };
+                    (V::new((3.0 - EDGE) * f, 12.0 + side * 6.0), p[NECK] + hand)
                 }
+                State::Miss => {
+                    let wave = (self.clock * 30.0 + s as f32 * 2.0).sin() * 8.0;
+                    (up * -21.0 + V::new(0.0, wave), p[NECK] + V::new(6.0 * f + side * 14.0, wave * 1.5))
+                }
+                State::Splat => (V::new(4.0 * f, 16.0 + side * 8.0), p[NECK] + V::new(3.0 * f, -9.0 + side * 13.0)),
+                State::Drop => (V::new((8.0 + side * 6.0) * f, 18.0 + side * 3.0), p[NECK] + V::new((6.0 + side * 9.0) * f, -19.0)),
+                State::Stun => (V::new((20.0 + side * 3.0) * f, ground - 1.0), V::new(side * 14.0 - 2.0 * f, ground - 1.0)),
                 _ if self.dazed > 0.0 => {
                     let wave = (self.clock * 28.0 + s as f32 * 2.0).sin() * 7.0;
                     (V::new(side * 11.0, 19.0 - wave), p[NECK] + V::new(side * 18.0, -10.0 + wave))
                 }
                 _ => {
                     let aim = (hold - p[NECK]).unit() * (2.0 * ARM - 1.0);
-                    let tuck = if self.speed.y < 0.0 { 24.0 } else { 17.0 };
-                    (V::new(-7.0 * f + side * 5.0, tuck + side * 2.0), p[NECK] + aim + V::new(side * 3.0, 0.0))
+                    let legs = up * -23.0 + V::new(up.y, -up.x) * (side * 5.0);
+                    (legs, p[NECK] + aim + V::new(side * 3.0, 0.0))
                 }
             };
             p[FEET[s]] = foot;
@@ -504,85 +482,53 @@ impl Stickman {
                 to_body[i] = to_body[i].min(from_line(p, a, b) - THICK);
             }
         }
-        for (pixel, distance) in pixels.chunks_exact_mut(4).zip(to_body) {
-            pixel.copy_from_slice(&line_colour(distance));
+        // How much of a pixel is inside a shape whose edge is this far away.
+        let cover = |distance: f32| (0.5 - distance).clamp(0.0, 1.0);
+        let mut put = |i: usize, shade: f32, alpha: f32| {
+            let grey = (shade * alpha) as u8;
+            pixels[i * 4..i * 4 + 4].copy_from_slice(&[grey, grey, grey, (alpha * 255.0) as u8]);
+        };
+        for (i, &distance) in to_body.iter().enumerate() {
+            put(i, DARK + (LIGHT - DARK) * cover(distance), cover(distance - OUTLINE));
         }
         // The head has its own outline, so arms held up pass behind it.
         let head = at(SKULL);
         let look = (self.mouse - self.joints[SKULL]).unit() * 3.0;
+        let stunned = matches!(self.state, State::Splat | State::Drop | State::Stun);
         for (i, p) in around(head, head, HEAD + OUTLINE + 1.0) {
             let to_head = (p - head).len() - HEAD;
             let mut shade = DARK + (LIGHT - DARK) * cover(to_body[i]);
             shade += (DARK - shade) * cover(to_head - OUTLINE);
             shade += (LIGHT - shade) * cover(to_head);
             for side in SIDES {
-                shade += (DARK - shade) * cover((p - head - look - V::new(side * 2.7, 0.0)).len() - 1.2);
+                let from_eye = if stunned {
+                    let (eye, arm) = (head + V::new(side * 3.2, 0.0), V::new(1.6, 1.6));
+                    let other = V::new(arm.x, -arm.y);
+                    from_line(p, eye - arm, eye + arm).min(from_line(p, eye - other, eye + other)) - 0.45
+                } else {
+                    (p - head - look - V::new(side * 2.7, 0.0)).len() - 1.2
+                };
+                shade += (DARK - shade) * cover(from_eye);
             }
-            pixels[i * 4..i * 4 + 4].copy_from_slice(&colour(shade, cover(to_head.min(to_body[i]) - OUTLINE)));
+            put(i, shade, cover(to_head.min(to_body[i]) - OUTLINE));
         }
-        (corner.x as i32, corner.y as i32)
-    }
-
-    /// The lines of the rope and its hook on the screen, each with half its width.
-    fn rope_lines(&self) -> Vec<(V, V, f32)> {
-        if self.rope == Rope::Away {
-            return Vec::new();
-        }
-        let hand = if self.rope == Rope::Held { self.grip } else { self.joints[HANDS[1]] };
-        let ahead = (self.hook - hand).unit();
-        let side = V::new(ahead.y, -ahead.x);
-        let ring = self.hook - ahead * 9.0;
-        let way = ring - hand;
-        let (sag, wave) = match self.rope {
-            Rope::Fly => (0.0, (way.len() * 0.04).min(7.0)),
-            Rope::Back => ((way.len() * 0.15).min(50.0), 0.0),
-            _ => (0.0, 0.0),
-        };
-        let point = |i: u32| {
-            let t = i as f32 / 32.0;
-            let loose = 4.0 * t * (1.0 - t);
-            let ripple = side * (wave * loose * (t * 22.0 - self.clock * 45.0).sin());
-            hand + way * t + ripple + V::new(0.0, sag * loose)
-        };
-        let mut lines: Vec<_> = (0..32).map(|i| (point(i), point(i + 1), 0.8)).collect();
-        lines.push((ring, self.hook, 1.3));
-        for s in SIDES {
-            let elbow = self.hook + side * (s * 5.0) - ahead * 1.0;
-            lines.push((self.hook, elbow, 1.3));
-            lines.push((elbow, self.hook + side * (s * 7.5) - ahead * 6.0, 1.3));
-        }
-        lines
-    }
-
-    /// The rope and hook as squares of premultiplied BGRA, by column and row of TILE pixels on the screen.
-    /// Empty when the rope is put away.
-    pub fn draw_rope(&self) -> BTreeMap<(i32, i32), [u8; TILE * TILE * 4]> {
-        let mut distances = BTreeMap::new();
-        for (a, b, half) in self.rope_lines() {
-            let tiles = |a: f32, b: f32| {
-                let margin = half + OUTLINE + 1.0;
-                let tile = |x: f32| (x / TILE as f32).floor() as i32;
-                tile(a.min(b) - margin)..=tile(a.max(b) + margin)
-            };
-            for row in tiles(a.y, b.y) {
-                for column in tiles(a.x, b.x) {
-                    let square = distances.entry((column, row)).or_insert([f32::MAX; TILE * TILE]);
-                    let corner = V::new(column as f32, row as f32) * TILE as f32;
-                    for (i, distance) in square.iter_mut().enumerate() {
-                        let p = corner + V::new((i % TILE) as f32 + 0.5, (i / TILE) as f32 + 0.5);
-                        *distance = distance.min(from_line(p, a, b) - half);
+        if self.state == State::Stun {
+            for k in 0..3 {
+                let turn = self.clock * 5.0 + k as f32 * 2.0 * PI / 3.0;
+                let star = head + V::new(turn.cos() * 14.0, turn.sin() * 4.0 - 14.0);
+                for (i, p) in around(star, star, 7.0) {
+                    let distance = from_star(p - star);
+                    let (light, alpha) = (cover(distance), cover(distance - 1.2));
+                    for (channel, yellow) in [70.0, 205.0, 255.0].into_iter().enumerate() {
+                        let old = pixels[i * 4 + channel] as f32;
+                        pixels[i * 4 + channel] = ((DARK + (yellow - DARK) * light) * alpha + old * (1.0 - alpha)) as u8;
                     }
+                    let old = pixels[i * 4 + 3] as f32;
+                    pixels[i * 4 + 3] = (255.0 * alpha + old * (1.0 - alpha)) as u8;
                 }
             }
         }
-        let paint = |square: [f32; TILE * TILE]| {
-            let mut pixels = [0; TILE * TILE * 4];
-            for (pixel, distance) in pixels.chunks_exact_mut(4).zip(square) {
-                pixel.copy_from_slice(&line_colour(distance));
-            }
-            pixels
-        };
-        distances.into_iter().map(|(place, square)| (place, paint(square))).collect()
+        (corner.x as i32, corner.y as i32)
     }
 }
 
@@ -594,7 +540,10 @@ mod tests {
 
     fn steps_until(man: &mut Stickman, seconds: f32, mouse: impl Fn(f32) -> V, done: impl Fn(&Stickman) -> bool) -> Option<f32> {
         (0..(seconds / DT) as u32).map(|i| i as f32 * DT).find(|&t| {
+            let (hip, held) = (man.joints[HIP], hanging(man));
             man.step(mouse(t));
+            let shift = (man.joints[HIP] - hip).len();
+            assert!(held || hanging(man) || shift < 35.0, "jumps {shift} pixels at once, {:?}", man.state);
             assert!(man.joints.iter().all(|j| j.x.is_finite() && j.y.is_finite()));
             done(man)
         })
@@ -638,37 +587,50 @@ mod tests {
     }
 
     #[test]
-    fn climbs_by_hook_and_never_jumps_high() {
-        let mut man = Stickman::new(SCREEN);
-        let spot = V::new(900.0, 300.0);
-        let lowest = SCREEN.y - 25.0 - LEAP - 20.0;
-        let caught = steps_until(&mut man, 8.0, |_| spot, |m| {
-            assert!(m.state == State::Climb || hanging(m) || m.joints[HIP].y > lowest, "jumped to {:?}", m.joints[HIP]);
-            m.state == State::Climb
-        });
-        assert!(caught.is_some());
-        assert!(steps_until(&mut man, 3.0, |_| spot, hanging).is_some(), "never reaches the top");
+    fn wall_jumps_only_for_a_mouse_in_the_top_half() {
+        for (x, y, edge) in [(300.0, 200.0, 0.0), (900.0, 20.0, 0.0), (1300.0, 590.0, SCREEN.x)] {
+            let mut man = Stickman::new(SCREEN);
+            let spot = V::new(x, y);
+            assert!(steps_until(&mut man, 8.0, |_| spot, |m| m.state == State::Kick).is_some(), "no wall jump for {spot:?}");
+            let hip = man.joints[HIP];
+            assert!((hip.x - edge).abs() < EDGE + 10.0, "kicks off at {hip:?} for {spot:?}");
+            assert!(steps_until(&mut man, 1.5, |_| spot, hanging).is_some(), "misses a still mouse at {spot:?}");
+        }
+        for (x, y) in [(100.0, 610.0), (960.0, 800.0), (1900.0, 1100.0)] {
+            let mut man = Stickman::new(SCREEN);
+            let caught = steps_until(&mut man, 8.0, |_| V::new(x, y), |m| {
+                assert!(m.state != State::ToEdge, "wall jump for {x} {y}");
+                hanging(m)
+            });
+            assert!(caught.is_some());
+        }
     }
 
     #[test]
-    fn hook_misses_a_mouse_that_moves_and_tries_again() {
-        let mut man = Stickman::new(SCREEN);
-        let (spot, moved) = (V::new(900.0, 300.0), V::new(1050.0, 300.0));
-        steps_until(&mut man, 8.0, |_| spot, |m| m.rope == Rope::Fly).unwrap();
-        let caught = |m: &Stickman| m.state == State::Climb;
-        let missed = steps_until(&mut man, 1.0, |_| moved, |m| caught(m) || m.rope == Rope::Back);
-        assert!(missed.is_some() && !caught(&man));
-        assert!(steps_until(&mut man, 6.0, |_| moved, caught).is_some(), "gives up");
+    fn a_miss_ends_in_the_far_wall_and_a_stun() {
+        for (x, y, moved) in [(700.0, 300.0, V::new(850.0, 560.0)), (60.0, 590.0, V::new(400.0, 30.0)), (1300.0, 20.0, V::new(1000.0, 300.0))] {
+            let mut man = Stickman::new(SCREEN);
+            let spot = V::new(x, y);
+            let far = if x < 960.0 { SCREEN.x } else { 0.0 };
+            steps_until(&mut man, 8.0, |_| spot, |m| m.state == State::Dive).unwrap();
+            for next in [State::Miss, State::Splat, State::Drop, State::Stun, State::Run] {
+                let found = steps_until(&mut man, 3.0, |_| moved, |m| m.state == next || hanging(m));
+                assert!(found.is_some() && !hanging(&man), "no {next:?} after a miss at {spot:?}, but {:?}", man.state);
+                if next == State::Splat {
+                    assert!((man.joints[SKULL].x - far).abs() < HEAD + DIVE * DT, "hits the wall at {:?}", man.joints[SKULL]);
+                }
+            }
+            assert!(steps_until(&mut man, 8.0, |_| moved, hanging).is_some(), "gives up");
+        }
     }
 
     #[test]
-    fn hook_slips_when_the_mouse_is_fast_during_the_climb() {
-        let mut man = Stickman::new(SCREEN);
-        let spot = V::new(900.0, 300.0);
-        steps_until(&mut man, 8.0, |_| spot, |m| m.state == State::Climb).unwrap();
-        let fast = |t: f32| spot + V::new(2000.0 * t, 0.0);
-        assert!(steps_until(&mut man, 0.4, fast, |m| m.state == State::Air).is_some());
-        assert!(steps_until(&mut man, 10.0, |_| spot, hanging).is_some(), "does not come back");
+    fn keeps_to_its_edge_when_the_mouse_crosses_the_middle() {
+        for state in [State::ToEdge, State::Kick] {
+            let mut man = Stickman::new(SCREEN);
+            steps_until(&mut man, 8.0, |_| V::new(700.0, 300.0), |m| m.state == state).unwrap();
+            steps_until(&mut man, 2.0, |_| V::new(1500.0, 300.0), hanging);
+        }
     }
 
     #[test]

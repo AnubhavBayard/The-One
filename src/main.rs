@@ -1,19 +1,18 @@
-//! A stickman that chases the mouse pointer, grabs it and hangs from it. X11 only.
+//! Henry: a stickman that chases the mouse pointer, grabs it and hangs from it. X11 only.
 //!
-//! It lives in a small see-through window that moves with it. Its rope has another one, as large as the
-//! screen and there only while the rope is out. Clicks go through both to what is below.
+//! It lives in a small see-through window that moves with it; clicks go through to what is below.
 //! While it hangs still, nothing runs until the mouse moves.
 //!
 //! Build:  cargo build --release
-//! Start:  target/release/mouse-stickman &
-//! Stop:   pkill mouse-stickman
+//! Start:  target/release/henry &
+//! Stop:   pkill henry
 //! Change: size, speed and grip are the constants at the top of stickman.rs
 //! Test:   cargo test --release
 
 mod stickman;
 
-use std::{collections::BTreeMap, error::Error, thread, time::Instant};
-use stickman::{Stickman, SIZE, STEP, TILE, V};
+use std::{error::Error, thread, time::Instant};
+use stickman::{Stickman, SIZE, STEP, V};
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -58,33 +57,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         .visual_id;
     conn.xinput_xi_query_version(2, 2)?.reply()?;
 
-    let colormap = conn.generate_id()?;
-    conn.create_colormap(ColormapAlloc::NONE, colormap, root, visual)?;
-    let see_through = |width: u16, height: u16| -> Result<Window, Box<dyn Error>> {
-        let win = conn.generate_id()?;
-        let options = CreateWindowAux::new()
-            .background_pixel(0)
-            .border_pixel(0)
-            .colormap(colormap)
-            .override_redirect(1);
-        conn.create_window(32, win, root, 0, 0, width, height, 0, WindowClass::INPUT_OUTPUT, visual, &options)?
-            .check()?;
-        let class = b"mouse-stickman\0mouse-stickman\0";
-        conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, class)?;
-        conn.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[])?;
-        Ok(win)
-    };
-    let mut man = Stickman::new(screen_size(&conn, root)?);
+    let (win, gc, colormap) = (conn.generate_id()?, conn.generate_id()?, conn.generate_id()?);
     let side = SIZE as u16;
-    let win = see_through(side, side)?;
-    // One row short: GNOME takes a window of exactly the screen's size for a fullscreen app and hides its panel.
-    let rope_win = see_through(man.screen.x as u16, man.screen.y as u16 - 1)?;
-    let gc = conn.generate_id()?;
+    conn.create_colormap(ColormapAlloc::NONE, colormap, root, visual)?;
+    let options = CreateWindowAux::new()
+        .background_pixel(0)
+        .border_pixel(0)
+        .colormap(colormap)
+        .override_redirect(1);
+    conn.create_window(32, win, root, -200, -200, side, side, 0, WindowClass::INPUT_OUTPUT, visual, &options)?
+        .check()?;
+    conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, b"henry\0henry\0")?;
+    conn.shape_rectangles(shape::SO::SET, shape::SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, &[])?;
     conn.create_gc(gc, win, &CreateGCAux::new())?;
     conn.change_window_attributes(root, &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY))?;
     conn.map_window(win)?.check()?;
 
-    let mut rope = BTreeMap::new();
+    let mut man = Stickman::new(screen_size(&conn, root)?);
     let mut pixels = vec![0; SIZE * SIZE * 4];
     let mut next = Instant::now();
     loop {
@@ -92,27 +81,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Event::ConfigureNotify(e) = event {
                 if e.window == root {
                     man.screen = screen_size(&conn, root)?;
-                    let size = ConfigureWindowAux::new().width(man.screen.x as u32).height(man.screen.y as u32 - 1);
-                    conn.configure_window(rope_win, &size)?;
                 }
             }
         }
         man.step(pointer(&conn, root)?);
-        let before = std::mem::replace(&mut rope, man.draw_rope());
-        if before.is_empty() && !rope.is_empty() {
-            conn.map_window(rope_win)?;
-        }
-        if rope.is_empty() && !before.is_empty() {
-            conn.unmap_window(rope_win)?;
-        }
-        let tile = TILE as u16;
-        for (&(column, row), square) in &rope {
-            let (x, y) = (column as i16 * tile as i16, row as i16 * tile as i16);
-            conn.put_image(ImageFormat::Z_PIXMAP, rope_win, gc, tile, tile, x, y, 0, 32, square)?;
-        }
-        for (column, row) in before.into_keys().filter(|place| !rope.contains_key(place)) {
-            conn.clear_area(false, rope_win, column as i16 * tile as i16, row as i16 * tile as i16, tile, tile)?;
-        }
         let (x, y) = man.draw(&mut pixels);
         conn.configure_window(win, &ConfigureWindowAux::new().x(x).y(y).stack_mode(StackMode::ABOVE))?;
         conn.put_image(ImageFormat::Z_PIXMAP, win, gc, side, side, 0, 0, 0, 32, &pixels)?;
