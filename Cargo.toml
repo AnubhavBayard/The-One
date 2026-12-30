@@ -1,0 +1,12 @@
+[package]
+name = "mouse-stickman"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+x11rb = { version = "0.13", features = ["shape", "xinput"] }
+
+[profile.release]
+strip = true
+codegen-units = 1
+panic = "abort"
